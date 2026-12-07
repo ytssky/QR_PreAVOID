@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>独立QR連続スキャナ（カメラ専用）</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Meiryo", sans-serif;
+    background: #111827;
+    color: #f9fafb;
+    padding: 14px;
+  }
+  .container {
+    max-width: 540px;
+    margin: 0 auto;
+  }
+  h1 { font-size: 1.05rem; margin: 0 0 10px 0; }
+  video {
+    width: 100%;
+    max-height: 360px;
+    background: #000;
+    border-radius: 8px;
+    border: 1px solid #374151;
+    object-fit: cover;
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  button {
+    padding: 9px 14px;
+    border-radius: 6px;
+    border: 1px solid #4b5563;
+    background: #1f2937;
+    color: #f9fafb;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+  button.primary {
+    background: #2563eb;
+    border-color: #2563eb;
+    font-weight: 600;
+  }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .panel {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: #1f2937;
+    border: 1px solid #374151;
+    font-size: 0.85rem;
+    line-height: 1.5;
+  }
+  .panel.err {
+    background: #450a0a;
+    border-color: #991b1b;
+    color: #fecaca;
+  }
+  .panel.ok {
+    background: #064e3b;
+    border-color: #059669;
+    color: #a7f3d0;
+  }
+  .log {
+    margin-top: 10px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: #030712;
+    border: 1px solid #374151;
+    font-family: ui-monospace, monospace;
+    font-size: 0.78rem;
+    max-height: 140px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+</head>
+<body>
+<div class="container">
+  <h1>分割QR 連続カメラ読み取り（GAS外部実行）</h1>
+  <video id="video" playsinline muted></video>
+  <canvas id="workCanvas" style="display:none;"></canvas>
+
+  <div class="controls">
+    <button type="button" class="primary" id="startBtn">カメラ開始</button>
+    <button type="button" id="stopBtn" disabled>停止</button>
+    <button type="button" id="copyHistoryBtn" disabled>読取履歴をコピー</button>
+  </div>
+
+  <div class="panel" id="connStatus">親画面（GAS）接続状態を確認中...</div>
+  <div class="panel" id="scanStatus">待機中：「カメラ開始」を押してください。</div>
+  <div class="log" id="historyLog"></div>
+</div>
+
+<script>
+(() => {
+  const video = document.getElementById("video");
+  const workCanvas = document.getElementById("workCanvas");
+  const ctx = workCanvas.getContext("2d", { willReadFrequently: true });
+
+  const startBtn = document.getElementById("startBtn");
+  const stopBtn = document.getElementById("stopBtn");
+  const copyHistoryBtn = document.getElementById("copyHistoryBtn");
+  const connStatus = document.getElementById("connStatus");
+  const scanStatus = document.getElementById("scanStatus");
+  const historyLog = document.getElementById("historyLog");
+
+  let stream = null;
+  let rafId = null;
+
+  // 連続読み取り安定化：直前フレームと同じQRを連続送信しない（別QRに変われば即送信）
+  let lastSentRaw = "";
+  let lastSentTime = 0;
+  const capturedUnique = new Map(); // raw -> timestamp
+
+  function checkOpener() {
+    if (window.opener && !window.opener.closed) {
+      connStatus.textContent = "GAS受信画面と接続済み：読み取ったQRを自動送信します。";
+      connStatus.className = "panel ok";
+    } else {
+      connStatus.textContent = "単独起動モード（GAS親画面なし）：読み取り後に「読取履歴をコピー」してGAS画面へ貼り付けてください。";
+      connStatus.className = "panel";
+    }
+  }
+
+  function setScanMsg(msg, level = "") {
+    scanStatus.textContent = msg;
+    scanStatus.className = "panel" + (level ? ` ${level}` : "");
+  }
+
+  function updateLog() {
+    const lines = Array.from(capturedUnique.keys());
+    copyHistoryBtn.disabled = lines.length === 0;
+    historyLog.textContent = lines.slice(-15).join("\n");
+  }
+
+  // GAS側からの受信確認（ACK）を受け取る
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (!data || data.type !== "QR_ACK") return;
+    if (data.complete) {
+      setScanMsg(`完了！全 ${data.total} 枚がGAS側で結合されました。`, "ok");
+    } else {
+      setScanMsg(
+        `GAS受信済: ${data.receivedCount}/${data.total} 枚（セッション: ${data.sessionId} / 未読: ${data.missing.join(", ")}）`,
+        "ok"
+      );
+    }
+  });
+
+  function onDetected(raw) {
+    const now = Date.now();
+    // 同じQRが映り続けている間は1.2秒に1回まで再送を抑制。別のQRに切り替わったら即送信
+    if (raw === lastSentRaw && now - lastSentTime < 1200) return;
+
+    lastSentRaw = raw;
+    lastSentTime = now;
+
+    if (!capturedUnique.has(raw)) {
+      capturedUnique.set(raw, now);
+      updateLog();
+    }
+
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage({ type: "QR_CHUNK", raw }, "*");
+      setScanMsg(`送信中: ${raw.slice(0, 36)}...`);
+    } else {
+      setScanMsg(`読取済（累計 ${capturedUnique.size} 件）：${raw.slice(0, 36)}...`);
+    }
+  }
+
+  function tick() {
+    if (!stream) return;
+    if (video.readyState === video.HAVE_ENOUGH_DATA && typeof jsQR === "function") {
+      workCanvas.width = video.videoWidth;
+      workCanvas.height = video.videoHeight;
+      ctx.drawImage(video, 0, 0, workCanvas.width, workCanvas.height);
+      const img = ctx.getImageData(0, 0, workCanvas.width, workCanvas.height);
+      const code = jsQR(img.data, img.width, img.height, {
+        inversionAttempts: "dontInvert"
+      });
+      if (code && code.data) {
+        onDetected(code.data);
+      }
+    }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  async function startCamera() {
+    if (!window.isSecureContext) {
+      setScanMsg("エラー：HTTPS環境ではないためカメラを起動できません（https:// で公開してください）。", "err");
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setScanMsg("エラー：このブラウザはカメラAPI（getUserMedia）に対応していません。", "err");
+      return;
+    }
+
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false
+      });
+      video.srcObject = stream;
+      await video.play();
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      setScanMsg("カメラ稼働中：切り替わるQRコードを枠内に映してください。", "ok");
+      rafId = requestAnimationFrame(tick);
+    } catch (err) {
+      let detail = err.message;
+      if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
+        detail = "ブラウザまたはOSでカメラ権限が拒否されています。アドレスバー左のアイコンからカメラを「許可」にしてください。";
+      } else if (err.name === "NotFoundError") {
+        detail = "利用可能なカメラデバイスが見つかりません。";
+      } else if (err.name === "NotReadableError") {
+        detail = "他のアプリがカメラを使用中です。他のカメラ・通話アプリを閉じてください。";
+      }
+      setScanMsg(`カメラ起動失敗（${err.name}）：${detail}`, "err");
+    }
+  }
+
+  function stopCamera() {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if (stream) {
+      stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+    }
+    video.srcObject = null;
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    setScanMsg("カメラを停止しました。");
+  }
+
+  copyHistoryBtn.addEventListener("click", async () => {
+    const text = Array.from(capturedUnique.keys()).join("\n");
+    if (!text) return;
+    await navigator.clipboard.writeText(text);
+    setScanMsg(`読み取った ${capturedUnique.size} 件のデータをクリップボードにコピーしました。`, "ok");
+  });
+
+  startBtn.addEventListener("click", startCamera);
+  stopBtn.addEventListener("click", stopCamera);
+
+  checkOpener();
+})();
+</script>
+</body>
+</html>
