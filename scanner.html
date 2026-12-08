@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>独立QR連続スキャナ（カメラ専用）</title>
+<title>独立QR連続スキャナ（カメラ専用・ピント調整対応）</title>
 <style>
   * { box-sizing: border-box; }
   body {
@@ -18,13 +18,37 @@
     margin: 0 auto;
   }
   h1 { font-size: 1.05rem; margin: 0 0 10px 0; }
+  .video-wrap {
+    position: relative;
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid #374151;
+    background: #000;
+  }
   video {
     width: 100%;
     max-height: 360px;
-    background: #000;
-    border-radius: 8px;
-    border: 1px solid #374151;
+    display: block;
     object-fit: cover;
+    cursor: pointer;
+  }
+  .focus-ring {
+    position: absolute;
+    width: 68px;
+    height: 68px;
+    margin-left: -34px;
+    margin-top: -34px;
+    border: 2px solid #38bdf8;
+    border-radius: 6px;
+    pointer-events: none;
+    opacity: 0;
+    transform: scale(1.25);
+    transition: opacity 0.25s ease, transform 0.25s ease;
+  }
+  .focus-ring.active {
+    opacity: 1;
+    transform: scale(1);
   }
   .controls {
     display: flex;
@@ -41,10 +65,16 @@
     font-size: 0.9rem;
     cursor: pointer;
   }
+  button:hover:not(:disabled) {
+    background: #374151;
+  }
   button.primary {
     background: #2563eb;
     border-color: #2563eb;
     font-weight: 600;
+  }
+  button.primary:hover:not(:disabled) {
+    background: #1d4ed8;
   }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
   .panel {
@@ -72,7 +102,7 @@
     border-radius: 6px;
     background: #030712;
     border: 1px solid #374151;
-    font-family: ui-monospace, monospace;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.78rem;
     max-height: 140px;
     overflow-y: auto;
@@ -85,11 +115,16 @@
 <body>
 <div class="container">
   <h1>分割QR 連続カメラ読み取り（GAS外部実行）</h1>
-  <video id="video" playsinline muted></video>
+
+  <div class="video-wrap">
+    <video id="video" playsinline muted></video>
+    <div id="focusRing" class="focus-ring"></div>
+  </div>
   <canvas id="workCanvas" style="display:none;"></canvas>
 
   <div class="controls">
     <button type="button" class="primary" id="startBtn">カメラ開始</button>
+    <button type="button" id="refocusBtn" disabled>ピント合わせ</button>
     <button type="button" id="stopBtn" disabled>停止</button>
     <button type="button" id="copyHistoryBtn" disabled>読取履歴をコピー</button>
   </div>
@@ -102,10 +137,12 @@
 <script>
 (() => {
   const video = document.getElementById("video");
+  const focusRing = document.getElementById("focusRing");
   const workCanvas = document.getElementById("workCanvas");
   const ctx = workCanvas.getContext("2d", { willReadFrequently: true });
 
   const startBtn = document.getElementById("startBtn");
+  const refocusBtn = document.getElementById("refocusBtn");
   const stopBtn = document.getElementById("stopBtn");
   const copyHistoryBtn = document.getElementById("copyHistoryBtn");
   const connStatus = document.getElementById("connStatus");
@@ -114,6 +151,7 @@
 
   let stream = null;
   let rafId = null;
+  let ringTimer = null;
 
   // 連続読み取り安定化：直前フレームと同じQRを連続送信しない（別QRに変われば即送信）
   let lastSentRaw = "";
@@ -139,6 +177,52 @@
     const lines = Array.from(capturedUnique.keys());
     copyHistoryBtn.disabled = lines.length === 0;
     historyLog.textContent = lines.slice(-15).join("\n");
+  }
+
+  function showFocusRingAt(clientX, clientY) {
+    const rect = video.getBoundingClientRect();
+    const x = typeof clientX === "number" ? clientX - rect.left : rect.width / 2;
+    const y = typeof clientY === "number" ? clientY - rect.top : rect.height / 2;
+    focusRing.style.left = `${Math.max(34, Math.min(rect.width - 34, x))}px`;
+    focusRing.style.top = `${Math.max(34, Math.min(rect.height - 34, y))}px`;
+    focusRing.classList.remove("active");
+    void focusRing.offsetWidth;
+    focusRing.classList.add("active");
+    if (ringTimer) clearTimeout(ringTimer);
+    ringTimer = setTimeout(() => {
+      focusRing.classList.remove("active");
+    }, 650);
+  }
+
+  async function triggerRefocus(clientX, clientY) {
+    if (!stream) return;
+    showFocusRingAt(clientX, clientY);
+
+    const track = stream.getVideoTracks()[0];
+    if (!track) return;
+
+    let applied = false;
+    if (typeof track.getCapabilities === "function" && typeof track.applyConstraints === "function") {
+      try {
+        const caps = track.getCapabilities();
+        if (Array.isArray(caps.focusMode)) {
+          if (caps.focusMode.includes("single-shot")) {
+            await track.applyConstraints({ advanced: [{ focusMode: "single-shot" }] });
+            applied = true;
+          }
+          if (caps.focusMode.includes("continuous")) {
+            await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] });
+            applied = true;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (applied) {
+      setScanMsg("ピント調整を実行しました。15〜30cmほど離してQRコードを枠内に合わせてください。", "ok");
+    } else {
+      setScanMsg("端末をQRコードから少し離すか近づけて（目安15〜30cm）ピント位置を調整してください。", "");
+    }
   }
 
   // GAS側からの受信確認（ACK）を受け取る
@@ -205,14 +289,36 @@
 
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" } },
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        },
         audio: false
       });
       video.srcObject = stream;
       await video.play();
+
+      // 対応端末・ブラウザ向けに連続オートフォーカス（AF）を有効化
+      const track = stream.getVideoTracks()[0];
+      if (track && typeof track.getCapabilities === "function" && typeof track.applyConstraints === "function") {
+        try {
+          const caps = track.getCapabilities();
+          const adv = {};
+          if (Array.isArray(caps.focusMode)) {
+            if (caps.focusMode.includes("continuous")) adv.focusMode = "continuous";
+            else if (caps.focusMode.includes("single-shot")) adv.focusMode = "single-shot";
+          }
+          if (Object.keys(adv).length > 0) {
+            await track.applyConstraints({ advanced: [adv] });
+          }
+        } catch (_) {}
+      }
+
       startBtn.disabled = true;
+      refocusBtn.disabled = false;
       stopBtn.disabled = false;
-      setScanMsg("カメラ稼働中：切り替わるQRコードを枠内に映してください。", "ok");
+      setScanMsg("カメラ稼働中：ぼやける場合は映像タップまたは「ピント合わせ」を押し、15〜30cm離して映してください。", "ok");
       rafId = requestAnimationFrame(tick);
     } catch (err) {
       let detail = err.message;
@@ -238,15 +344,29 @@
     }
     video.srcObject = null;
     startBtn.disabled = false;
+    refocusBtn.disabled = true;
     stopBtn.disabled = true;
+    focusRing.classList.remove("active");
     setScanMsg("カメラを停止しました。");
   }
+
+  video.addEventListener("click", (e) => {
+    triggerRefocus(e.clientX, e.clientY);
+  });
+
+  refocusBtn.addEventListener("click", () => {
+    triggerRefocus();
+  });
 
   copyHistoryBtn.addEventListener("click", async () => {
     const text = Array.from(capturedUnique.keys()).join("\n");
     if (!text) return;
-    await navigator.clipboard.writeText(text);
-    setScanMsg(`読み取った ${capturedUnique.size} 件のデータをクリップボードにコピーしました。`, "ok");
+    try {
+      await navigator.clipboard.writeText(text);
+      setScanMsg(`読み取った ${capturedUnique.size} 件のデータをクリップボードにコピーしました。`, "ok");
+    } catch (_) {
+      setScanMsg("自動コピーに失敗しました。下のログ欄を長押しして手動コピーしてください。", "err");
+    }
   });
 
   startBtn.addEventListener("click", startCamera);
