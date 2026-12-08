@@ -1,34 +1,79 @@
+<!-- =====================================================================
+  アプリ名 : 分割QRコード 連続スキャン・結合アプリ（GitHub Pages 一本化版）
+  バージョン: v2.0.0
+  更新日   : 2026-12-08
+  -----------------------------------------------------------------------
+  【更新履歴】
+  - v2.0.0 (2026-12-08): GAS依存を外し、カメラ連続スキャン・重複除外・
+                         未読管理・自動結合・コピー・CSV/TXT出力を
+                         scanner.html 単体に一本化。
+  - v1.1.0 (2026-12-08): ピント調整（解像度指定・AF要求・タップ再フォーカス）と
+                         バージョン管理コメントを追加。
+  - v1.0.0 (2026-12-08): 外部カメラ連携（postMessage）向けの初版を作成。
+  ===================================================================== -->
 <!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>独立QR連続スキャナ（カメラ専用・ピント調整対応）</title>
+<title>分割QR 連続スキャン・結合（v2.0.0）</title>
 <style>
+  :root {
+    --bg: #0f172a;
+    --card: #1e293b;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --border: #334155;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --ok-bg: #064e3b;
+    --ok-border: #10b981;
+    --ok-text: #a7f3d0;
+    --warn-bg: #451a03;
+    --warn-border: #f59e0b;
+    --warn-text: #fde68a;
+    --err-bg: #450a0a;
+    --err-border: #ef4444;
+    --err-text: #fecaca;
+  }
   * { box-sizing: border-box; }
   body {
     margin: 0;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Meiryo", sans-serif;
-    background: #111827;
-    color: #f9fafb;
+    background: var(--bg);
+    color: var(--text);
+    padding: 14px;
+    line-height: 1.5;
+  }
+  .wrap {
+    max-width: 980px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  @media (max-width: 820px) {
+    .wrap { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
     padding: 14px;
   }
-  .container {
-    max-width: 540px;
-    margin: 0 auto;
-  }
   h1 { font-size: 1.05rem; margin: 0 0 10px 0; }
+  h2 { font-size: 0.9rem; margin: 14px 0 6px 0; color: #e2e8f0; }
   .video-wrap {
     position: relative;
     width: 100%;
     border-radius: 8px;
     overflow: hidden;
-    border: 1px solid #374151;
+    border: 1px solid var(--border);
     background: #000;
   }
   video {
     width: 100%;
-    max-height: 360px;
+    max-height: 340px;
     display: block;
     object-fit: cover;
     cursor: pointer;
@@ -57,81 +102,133 @@
     margin-top: 10px;
   }
   button {
-    padding: 9px 14px;
+    padding: 8px 13px;
     border-radius: 6px;
-    border: 1px solid #4b5563;
-    background: #1f2937;
-    color: #f9fafb;
-    font-size: 0.9rem;
+    border: 1px solid #475569;
+    background: #0f172a;
+    color: var(--text);
+    font-size: 0.86rem;
     cursor: pointer;
   }
-  button:hover:not(:disabled) {
-    background: #374151;
-  }
+  button:hover:not(:disabled) { background: #334155; }
   button.primary {
-    background: #2563eb;
-    border-color: #2563eb;
+    background: var(--accent);
+    border-color: var(--accent);
     font-weight: 600;
   }
-  button.primary:hover:not(:disabled) {
-    background: #1d4ed8;
-  }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
-  .panel {
-    margin-top: 10px;
-    padding: 10px 12px;
+  textarea {
+    width: 100%;
+    padding: 9px 10px;
     border-radius: 6px;
-    background: #1f2937;
-    border: 1px solid #374151;
-    font-size: 0.85rem;
-    line-height: 1.5;
+    border: 1px solid var(--border);
+    background: #0b1120;
+    color: var(--text);
+    font-size: 0.88rem;
+    font-family: inherit;
+    resize: vertical;
   }
-  .panel.err {
-    background: #450a0a;
-    border-color: #991b1b;
-    color: #fecaca;
+  .status {
+    margin-top: 10px;
+    padding: 9px 11px;
+    border-radius: 6px;
+    background: #0b1120;
+    border: 1px solid var(--border);
+    font-size: 0.84rem;
   }
-  .panel.ok {
-    background: #064e3b;
-    border-color: #059669;
-    color: #a7f3d0;
+  .status.ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-text); }
+  .status.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
+  .status.err { background: var(--err-bg); border-color: var(--err-border); color: var(--err-text); }
+  .slots {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .slot {
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    border: 1px solid var(--err-border);
+    background: var(--err-bg);
+    color: var(--err-text);
+  }
+  .slot.done {
+    background: var(--ok-bg);
+    border-color: var(--ok-border);
+    color: var(--ok-text);
   }
   .log {
-    margin-top: 10px;
+    margin-top: 8px;
     padding: 8px 10px;
     border-radius: 6px;
-    background: #030712;
-    border: 1px solid #374151;
+    background: #050811;
+    border: 1px solid var(--border);
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 0.78rem;
-    max-height: 140px;
+    font-size: 0.76rem;
+    max-height: 110px;
     overflow-y: auto;
     white-space: pre-wrap;
     word-break: break-all;
+    color: #cbd5e1;
   }
+  .note { font-size: 0.76rem; color: var(--muted); margin-top: 4px; }
+  .divider { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
 </head>
 <body>
-<div class="container">
-  <h1>分割QR 連続カメラ読み取り（GAS外部実行）</h1>
+<div class="wrap">
+  <section class="card">
+    <h1>1. 連続カメラ読取・代替取込 <span style="font-size:0.76rem; color:#94a3b8; font-weight:normal;">v2.0.0（一本化）</span></h1>
 
-  <div class="video-wrap">
-    <video id="video" playsinline muted></video>
-    <div id="focusRing" class="focus-ring"></div>
-  </div>
-  <canvas id="workCanvas" style="display:none;"></canvas>
+    <div class="video-wrap">
+      <video id="video" playsinline muted></video>
+      <div id="focusRing" class="focus-ring"></div>
+    </div>
+    <canvas id="workCanvas" style="display:none;"></canvas>
 
-  <div class="controls">
-    <button type="button" class="primary" id="startBtn">カメラ開始</button>
-    <button type="button" id="refocusBtn" disabled>ピント合わせ</button>
-    <button type="button" id="stopBtn" disabled>停止</button>
-    <button type="button" id="copyHistoryBtn" disabled>読取履歴をコピー</button>
-  </div>
+    <div class="controls">
+      <button type="button" class="primary" id="startBtn">カメラ開始</button>
+      <button type="button" id="refocusBtn" disabled>ピント合わせ</button>
+      <button type="button" id="stopBtn" disabled>停止</button>
+      <button type="button" id="resetBtn">全リセット</button>
+    </div>
 
-  <div class="panel" id="connStatus">親画面（GAS）接続状態を確認中...</div>
-  <div class="panel" id="scanStatus">待機中：「カメラ開始」を押してください。</div>
-  <div class="log" id="historyLog"></div>
+    <div class="status" id="scanStatus">待機中：「カメラ開始」を押してQRコードを映してください。</div>
+    <div class="slots" id="slotsArea"></div>
+
+    <hr class="divider">
+
+    <h2>代替取込 A：文字列・スキャナ履歴の一括貼付</h2>
+    <textarea id="manualInput" rows="2" placeholder="QRS|... の複数行を貼り付けて「一括取込」"></textarea>
+    <div class="controls" style="margin-top:6px;">
+      <button type="button" id="manualAddBtn">一括取込</button>
+      <button type="button" id="copyRawBtn" disabled>受信チャンクをコピー</button>
+    </div>
+
+    <h2>代替取込 B：QR画像ファイルから読込</h2>
+    <input type="file" id="imageFilesInput" accept="image/*" multiple style="font-size:0.82rem;">
+    <div class="note">※ 撮影したQR画像を複数枚選択して一括解析できます。</div>
+
+    <div class="log" id="historyLog"></div>
+  </section>
+
+  <section class="card">
+    <h1>2. 結合結果・出力</h1>
+    <div class="controls" style="margin-top:0;">
+      <button type="button" class="primary" id="mergeBtn" disabled>文章を結合</button>
+      <button type="button" id="copyMergedBtn" disabled>全文コピー</button>
+      <button type="button" id="downloadTxtBtn" disabled>TXT保存</button>
+      <button type="button" id="downloadCsvBtn" disabled>CSV保存</button>
+    </div>
+
+    <textarea id="mergedOutput" rows="14" readonly placeholder="全チャンクが揃うと自動的に結合テキストが表示されます..."></textarea>
+    <div class="status" id="sessionInfo">セッション: 未開始</div>
+    <div class="note">※ GitHub Pages単体運用のため、コピーした全文をスプレッドシートへ貼り付けるか、TXT/CSVで保存してご利用ください。</div>
+  </section>
 </div>
 
 <script>
@@ -144,120 +241,161 @@
   const startBtn = document.getElementById("startBtn");
   const refocusBtn = document.getElementById("refocusBtn");
   const stopBtn = document.getElementById("stopBtn");
-  const copyHistoryBtn = document.getElementById("copyHistoryBtn");
-  const connStatus = document.getElementById("connStatus");
+  const resetBtn = document.getElementById("resetBtn");
+  const manualInput = document.getElementById("manualInput");
+  const manualAddBtn = document.getElementById("manualAddBtn");
+  const copyRawBtn = document.getElementById("copyRawBtn");
+  const imageFilesInput = document.getElementById("imageFilesInput");
+  const mergeBtn = document.getElementById("mergeBtn");
+  const copyMergedBtn = document.getElementById("copyMergedBtn");
+  const downloadTxtBtn = document.getElementById("downloadTxtBtn");
+  const downloadCsvBtn = document.getElementById("downloadCsvBtn");
+  const mergedOutput = document.getElementById("mergedOutput");
   const scanStatus = document.getElementById("scanStatus");
+  const sessionInfo = document.getElementById("sessionInfo");
+  const slotsArea = document.getElementById("slotsArea");
   const historyLog = document.getElementById("historyLog");
 
   let stream = null;
   let rafId = null;
   let ringTimer = null;
+  let lastSeenRaw = "";
+  let lastSeenAt = 0;
 
-  // 連続読み取り安定化：直前フレームと同じQRを連続送信しない（別QRに変われば即送信）
-  let lastSentRaw = "";
-  let lastSentTime = 0;
-  const capturedUnique = new Map(); // raw -> timestamp
-
-  function checkOpener() {
-    if (window.opener && !window.opener.closed) {
-      connStatus.textContent = "GAS受信画面と接続済み：読み取ったQRを自動送信します。";
-      connStatus.className = "panel ok";
-    } else {
-      connStatus.textContent = "単独起動モード（GAS親画面なし）：読み取り後に「読取履歴をコピー」してGAS画面へ貼り付けてください。";
-      connStatus.className = "panel";
-    }
-  }
+  let activeSession = null;
+  let expectedTotal = null;
+  const receivedMap = new Map(); // index -> body
+  const rawUniqueList = [];
 
   function setScanMsg(msg, level = "") {
     scanStatus.textContent = msg;
-    scanStatus.className = "panel" + (level ? ` ${level}` : "");
+    scanStatus.className = "status" + (level ? ` ${level}` : "");
   }
 
-  function updateLog() {
-    const lines = Array.from(capturedUnique.keys());
-    copyHistoryBtn.disabled = lines.length === 0;
-    historyLog.textContent = lines.slice(-15).join("\n");
+  function parseChunk(raw) {
+    if (typeof raw !== "string") return null;
+    const pos = raw.indexOf("QRS|");
+    if (pos === -1) return null;
+    const line = raw.slice(pos);
+
+    const p1 = line.indexOf("|", 4);
+    if (p1 === -1) return null;
+    const p2 = line.indexOf("|", p1 + 1);
+    if (p2 === -1) return null;
+    const p3 = line.indexOf("|", p2 + 1);
+    if (p3 === -1) return null;
+
+    const sessionId = line.slice(4, p1).trim();
+    const index = parseInt(line.slice(p1 + 1, p2), 10);
+    const total = parseInt(line.slice(p2 + 1, p3), 10);
+    const body = line.slice(p3 + 1);
+
+    if (!sessionId || Number.isNaN(index) || Number.isNaN(total)) return null;
+    if (total < 1 || index < 1 || index > total) return null;
+    return { sessionId, index, total, body };
   }
 
-  function showFocusRingAt(clientX, clientY) {
-    const rect = video.getBoundingClientRect();
-    const x = typeof clientX === "number" ? clientX - rect.left : rect.width / 2;
-    const y = typeof clientY === "number" ? clientY - rect.top : rect.height / 2;
-    focusRing.style.left = `${Math.max(34, Math.min(rect.width - 34, x))}px`;
-    focusRing.style.top = `${Math.max(34, Math.min(rect.height - 34, y))}px`;
-    focusRing.classList.remove("active");
-    void focusRing.offsetWidth;
-    focusRing.classList.add("active");
-    if (ringTimer) clearTimeout(ringTimer);
-    ringTimer = setTimeout(() => {
-      focusRing.classList.remove("active");
-    }, 650);
-  }
+  function refreshSlotsAndStatus() {
+    slotsArea.innerHTML = "";
+    copyRawBtn.disabled = rawUniqueList.length === 0;
+    historyLog.textContent = rawUniqueList.slice(-12).join("\n");
 
-  async function triggerRefocus(clientX, clientY) {
-    if (!stream) return;
-    showFocusRingAt(clientX, clientY);
-
-    const track = stream.getVideoTracks()[0];
-    if (!track) return;
-
-    let applied = false;
-    if (typeof track.getCapabilities === "function" && typeof track.applyConstraints === "function") {
-      try {
-        const caps = track.getCapabilities();
-        if (Array.isArray(caps.focusMode)) {
-          if (caps.focusMode.includes("single-shot")) {
-            await track.applyConstraints({ advanced: [{ focusMode: "single-shot" }] });
-            applied = true;
-          }
-          if (caps.focusMode.includes("continuous")) {
-            await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] });
-            applied = true;
-          }
-        }
-      } catch (_) {}
+    if (!activeSession || !expectedTotal) {
+      sessionInfo.textContent = "セッション: 未開始";
+      mergeBtn.disabled = true;
+      return;
     }
 
-    if (applied) {
-      setScanMsg("ピント調整を実行しました。15〜30cmほど離してQRコードを枠内に合わせてください。", "ok");
-    } else {
-      setScanMsg("端末をQRコードから少し離すか近づけて（目安15〜30cm）ピント位置を調整してください。", "");
+    const missing = [];
+    for (let i = 1; i <= expectedTotal; i++) {
+      const ok = receivedMap.has(i);
+      if (!ok) missing.push(i);
+      const chip = document.createElement("span");
+      chip.className = "slot" + (ok ? " done" : "");
+      chip.textContent = ok ? `#${i} 済` : `#${i} 未`;
+      slotsArea.appendChild(chip);
     }
+
+    const complete = missing.length === 0;
+    mergeBtn.disabled = !complete;
+    sessionInfo.textContent =
+      `セッション: ${activeSession} / 受信: ${receivedMap.size}/${expectedTotal} 枚` +
+      (complete ? "（全件完了）" : ` / 未読: ${missing.join(", ")}`);
   }
 
-  // GAS側からの受信確認（ACK）を受け取る
-  window.addEventListener("message", (event) => {
-    const data = event.data;
-    if (!data || data.type !== "QR_ACK") return;
-    if (data.complete) {
-      setScanMsg(`完了！全 ${data.total} 枚がGAS側で結合されました。`, "ok");
-    } else {
-      setScanMsg(
-        `GAS受信済: ${data.receivedCount}/${data.total} 枚（セッション: ${data.sessionId} / 未読: ${data.missing.join(", ")}）`,
-        "ok"
+  function ingestChunk(raw, sourceLabel = "カメラ") {
+    const parsed = parseChunk(raw);
+    if (!parsed) {
+      setScanMsg(`[${sourceLabel}] 対象外QRをスキップ: ${String(raw).slice(0, 32)}`, "warn");
+      return;
+    }
+
+    if (activeSession && activeSession !== parsed.sessionId) {
+      const ok = confirm(
+        `現在のセッション（${activeSession}）と異なるQR（${parsed.sessionId}）を検出しました。\n現在の受信をクリアして新しいセッションに切り替えますか？`
       );
+      if (!ok) {
+        setScanMsg(`別セッション（${parsed.sessionId}）をスキップしました。`, "warn");
+        return;
+      }
+      receivedMap.clear();
+      rawUniqueList.length = 0;
+      mergedOutput.value = "";
+      copyMergedBtn.disabled = true;
+      downloadTxtBtn.disabled = true;
+      downloadCsvBtn.disabled = true;
     }
-  });
+
+    if (activeSession === parsed.sessionId && expectedTotal !== null && expectedTotal !== parsed.total) {
+      setScanMsg(`総分割数の不一致（期待: ${expectedTotal} / 受信: ${parsed.total}）。`, "err");
+      return;
+    }
+
+    activeSession = parsed.sessionId;
+    expectedTotal = parsed.total;
+
+    const cleanLine = raw.slice(raw.indexOf("QRS|"));
+    if (!rawUniqueList.includes(cleanLine)) {
+      rawUniqueList.push(cleanLine);
+    }
+
+    const already = receivedMap.has(parsed.index);
+    receivedMap.set(parsed.index, parsed.body);
+
+    refreshSlotsAndStatus();
+
+    const missingCount = expectedTotal - receivedMap.size;
+    if (missingCount === 0) {
+      mergeChunks();
+    } else if (already) {
+      setScanMsg(`[${sourceLabel}] #${parsed.index}/${parsed.total} は読取済（残り ${missingCount} 枚）。`, "");
+    } else {
+      setScanMsg(`[${sourceLabel}] #${parsed.index}/${parsed.total} を読取済（残り ${missingCount} 枚）。`, "ok");
+    }
+  }
+
+  function mergeChunks() {
+    if (!activeSession || !expectedTotal || receivedMap.size < expectedTotal) return;
+    const parts = [];
+    for (let i = 1; i <= expectedTotal; i++) {
+      if (!receivedMap.has(i)) return;
+      parts.push(receivedMap.get(i));
+    }
+    const merged = parts.join("");
+    mergedOutput.value = merged;
+    copyMergedBtn.disabled = false;
+    downloadTxtBtn.disabled = false;
+    downloadCsvBtn.disabled = false;
+    setScanMsg(`全 ${expectedTotal} 枚が揃い、結合が完了しました。`, "ok");
+  }
 
   function onDetected(raw) {
     const now = Date.now();
-    // 同じQRが映り続けている間は1.2秒に1回まで再送を抑制。別のQRに切り替わったら即送信
-    if (raw === lastSentRaw && now - lastSentTime < 1200) return;
-
-    lastSentRaw = raw;
-    lastSentTime = now;
-
-    if (!capturedUnique.has(raw)) {
-      capturedUnique.set(raw, now);
-      updateLog();
-    }
-
-    if (window.opener && !window.opener.closed) {
-      window.opener.postMessage({ type: "QR_CHUNK", raw }, "*");
-      setScanMsg(`送信中: ${raw.slice(0, 36)}...`);
-    } else {
-      setScanMsg(`読取済（累計 ${capturedUnique.size} 件）：${raw.slice(0, 36)}...`);
-    }
+    // 同じQRが映り続けている間は1.2秒間再処理を抑制。別QRに切り替わったら即取り込み
+    if (raw === lastSeenRaw && now - lastSeenAt < 1200) return;
+    lastSeenRaw = raw;
+    lastSeenAt = now;
+    ingestChunk(raw, "カメラ");
   }
 
   function tick() {
@@ -277,16 +415,52 @@
     rafId = requestAnimationFrame(tick);
   }
 
+  function showFocusRingAt(clientX, clientY) {
+    const rect = video.getBoundingClientRect();
+    const x = typeof clientX === "number" ? clientX - rect.left : rect.width / 2;
+    const y = typeof clientY === "number" ? clientY - rect.top : rect.height / 2;
+    focusRing.style.left = `${Math.max(34, Math.min(rect.width - 34, x))}px`;
+    focusRing.style.top = `${Math.max(34, Math.min(rect.height - 34, y))}px`;
+    focusRing.classList.remove("active");
+    void focusRing.offsetWidth;
+    focusRing.classList.add("active");
+    if (ringTimer) clearTimeout(ringTimer);
+    ringTimer = setTimeout(() => focusRing.classList.remove("active"), 650);
+  }
+
+  async function triggerRefocus(clientX, clientY) {
+    if (!stream) return;
+    showFocusRingAt(clientX, clientY);
+    const track = stream.getVideoTracks()[0];
+    if (!track || typeof track.getCapabilities !== "function" || typeof track.applyConstraints !== "function") {
+      setScanMsg("QRコードから15〜30cmほど離してピント位置を調整してください。", "");
+      return;
+    }
+    try {
+      const caps = track.getCapabilities();
+      if (Array.isArray(caps.focusMode)) {
+        if (caps.focusMode.includes("single-shot")) {
+          await track.applyConstraints({ advanced: [{ focusMode: "single-shot" }] });
+        }
+        if (caps.focusMode.includes("continuous")) {
+          await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] });
+        }
+        setScanMsg("ピント調整を実行しました。15〜30cmほど離してQRコードを合わせてください。", "ok");
+        return;
+      }
+    } catch (_) {}
+    setScanMsg("QRコードから15〜30cmほど離してピント位置を調整してください。", "");
+  }
+
   async function startCamera() {
     if (!window.isSecureContext) {
-      setScanMsg("エラー：HTTPS環境ではないためカメラを起動できません（https:// で公開してください）。", "err");
+      setScanMsg("HTTPS環境ではないためカメラを起動できません（GitHub Pages等の https:// で開いてください）。", "err");
       return;
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setScanMsg("エラー：このブラウザはカメラAPI（getUserMedia）に対応していません。", "err");
+      setScanMsg("このブラウザはカメラAPIに対応していません。", "err");
       return;
     }
-
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -299,7 +473,6 @@
       video.srcObject = stream;
       await video.play();
 
-      // 対応端末・ブラウザ向けに連続オートフォーカス（AF）を有効化
       const track = stream.getVideoTracks()[0];
       if (track && typeof track.getCapabilities === "function" && typeof track.applyConstraints === "function") {
         try {
@@ -318,14 +491,14 @@
       startBtn.disabled = true;
       refocusBtn.disabled = false;
       stopBtn.disabled = false;
-      setScanMsg("カメラ稼働中：ぼやける場合は映像タップまたは「ピント合わせ」を押し、15〜30cm離して映してください。", "ok");
+      setScanMsg("カメラ稼働中：ぼやける場合は映像タップまたは「ピント合わせ」を押してください。", "ok");
       rafId = requestAnimationFrame(tick);
     } catch (err) {
       let detail = err.message;
       if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
-        detail = "ブラウザまたはOSでカメラ権限が拒否されています。アドレスバー左のアイコンからカメラを「許可」にしてください。";
+        detail = "カメラ権限が拒否されています。ブラウザのサイト設定または端末設定でカメラを許可してください。";
       } else if (err.name === "NotFoundError") {
-        detail = "利用可能なカメラデバイスが見つかりません。";
+        detail = "カメラデバイスが見つかりません。";
       } else if (err.name === "NotReadableError") {
         detail = "他のアプリがカメラを使用中です。他のカメラ・通話アプリを閉じてください。";
       }
@@ -350,29 +523,129 @@
     setScanMsg("カメラを停止しました。");
   }
 
-  video.addEventListener("click", (e) => {
-    triggerRefocus(e.clientX, e.clientY);
+  function resetAll() {
+    activeSession = null;
+    expectedTotal = null;
+    receivedMap.clear();
+    rawUniqueList.length = 0;
+    lastSeenRaw = "";
+    mergedOutput.value = "";
+    copyMergedBtn.disabled = true;
+    downloadTxtBtn.disabled = true;
+    downloadCsvBtn.disabled = true;
+    refreshSlotsAndStatus();
+    setScanMsg("受信データをリセットしました。");
+  }
+
+  function downloadFile(content, filename, mimeType) {
+    const bom = mimeType.includes("csv") || mimeType.includes("plain") ? "\uFEFF" : "";
+    const blob = new Blob([bom + content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  startBtn.addEventListener("click", startCamera);
+  refocusBtn.addEventListener("click", () => triggerRefocus());
+  video.addEventListener("click", (e) => triggerRefocus(e.clientX, e.clientY));
+  stopBtn.addEventListener("click", stopCamera);
+  resetBtn.addEventListener("click", resetAll);
+  mergeBtn.addEventListener("click", mergeChunks);
+
+  manualAddBtn.addEventListener("click", () => {
+    const block = manualInput.value.trim();
+    if (!block) return;
+    const lines = block.split(/\r?\n/);
+    let count = 0;
+    for (const line of lines) {
+      const cleaned = line.trim().replace(/^"|"$/g, "").replace(/""/g, '"');
+      if (cleaned.includes("QRS|")) {
+        ingestChunk(cleaned, "一括貼付");
+        count++;
+      }
+    }
+    if (count === 0) {
+      setScanMsg("有効な QRS| 行が見つかりませんでした。", "warn");
+    }
+    manualInput.value = "";
   });
 
-  refocusBtn.addEventListener("click", () => {
-    triggerRefocus();
+  imageFilesInput.addEventListener("change", async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    if (typeof jsQR !== "function") {
+      setScanMsg("jsQRが読み込まれていません。", "err");
+      return;
+    }
+    let decoded = 0;
+    for (const file of files) {
+      try {
+        const bitmap = await createImageBitmap(file);
+        workCanvas.width = bitmap.width;
+        workCanvas.height = bitmap.height;
+        ctx.drawImage(bitmap, 0, 0);
+        const img = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+        const code = jsQR(img.data, img.width, img.height);
+        if (code && code.data) {
+          ingestChunk(code.data, `画像:${file.name}`);
+          decoded++;
+        }
+      } catch (_) {}
+    }
+    if (decoded === 0) {
+      setScanMsg("選択された画像からQRコードを検出できませんでした。", "warn");
+    }
+    imageFilesInput.value = "";
   });
 
-  copyHistoryBtn.addEventListener("click", async () => {
-    const text = Array.from(capturedUnique.keys()).join("\n");
-    if (!text) return;
+  copyRawBtn.addEventListener("click", async () => {
+    if (rawUniqueList.length === 0) return;
     try {
-      await navigator.clipboard.writeText(text);
-      setScanMsg(`読み取った ${capturedUnique.size} 件のデータをクリップボードにコピーしました。`, "ok");
+      await navigator.clipboard.writeText(rawUniqueList.join("\n"));
+      setScanMsg(`受信チャンク ${rawUniqueList.length} 件をコピーしました。`, "ok");
     } catch (_) {
-      setScanMsg("自動コピーに失敗しました。下のログ欄を長押しして手動コピーしてください。", "err");
+      setScanMsg("コピーに失敗しました。下のログ欄から手動コピーしてください。", "warn");
     }
   });
 
-  startBtn.addEventListener("click", startCamera);
-  stopBtn.addEventListener("click", stopCamera);
+  copyMergedBtn.addEventListener("click", async () => {
+    if (!mergedOutput.value) return;
+    try {
+      await navigator.clipboard.writeText(mergedOutput.value);
+      setScanMsg("結合テキストをクリップボードにコピーしました。", "ok");
+    } catch (_) {
+      mergedOutput.focus();
+      mergedOutput.select();
+      setScanMsg("自動コピーが制限されています。テキストを選択状態にしました。", "warn");
+    }
+  });
 
-  checkOpener();
+  downloadTxtBtn.addEventListener("click", () => {
+    if (!mergedOutput.value) return;
+    const sid = activeSession || "session";
+    downloadFile(mergedOutput.value, `qr_merged_${sid}.txt`, "text/plain;charset=utf-8");
+    setScanMsg("TXTファイルをダウンロードしました。", "ok");
+  });
+
+  downloadCsvBtn.addEventListener("click", () => {
+    if (!mergedOutput.value) return;
+    const nowStr = new Date().toISOString();
+    const esc = (v) => `"${String(v).replace(/"/g, '""')}"`;
+    const csv = [
+      ["timestamp", "session_id", "total_chunks", "merged_text"].map(esc).join(","),
+      [nowStr, activeSession || "", expectedTotal || 0, mergedOutput.value].map(esc).join(",")
+    ].join("\r\n");
+    const sid = activeSession || "session";
+    downloadFile(csv, `qr_merged_${sid}.csv`, "text/csv;charset=utf-8");
+    setScanMsg("CSVファイルをダウンロードしました。", "ok");
+  });
+
+  refreshSlotsAndStatus();
 })();
 </script>
 </body>
